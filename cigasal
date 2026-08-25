@@ -1,0 +1,275 @@
+const KEY="absensiKelasV1";
+const state=JSON.parse(localStorage.getItem(KEY)||'null')||{
+  school:{schoolName:"",npsn:"",schoolAddress:"",className:"",teacherName:""},
+  students:[],
+  attendance:{}
+};
+const save=()=>localStorage.setItem(KEY,JSON.stringify(state));
+const today=()=>new Date().toISOString().slice(0,10);
+const fmtDate=d=>new Intl.DateTimeFormat("id-ID",{dateStyle:"full"}).format(new Date(d+"T00:00:00"));
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));
+const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+
+document.querySelectorAll(".nav").forEach(btn=>btn.onclick=()=>{
+  document.querySelectorAll(".nav").forEach(x=>x.classList.remove("active"));
+  btn.classList.add("active");
+  document.querySelectorAll(".page").forEach(x=>x.classList.remove("active"));
+  document.getElementById(btn.dataset.page).classList.add("active");
+  document.getElementById("pageTitle").textContent=btn.textContent.replace(/^[^\w]+/,"").trim();
+  renderAll();
+});
+
+function loadSchool(){
+  for(const k of Object.keys(state.school)){
+    const el=document.getElementById(k); if(el) el.value=state.school[k]||"";
+  }
+  document.getElementById("schoolHeader").textContent =
+    [state.school.schoolName,state.school.className].filter(Boolean).join(" • ") || "Aplikasi Absensi Kelas";
+}
+document.getElementById("schoolForm").onsubmit=e=>{
+  e.preventDefault();
+  for(const k of Object.keys(state.school)) state.school[k]=document.getElementById(k).value.trim();
+  save(); loadSchool(); alert("Data sekolah tersimpan.");
+};
+
+document.getElementById("addStudentBtn").onclick=()=>{
+  document.getElementById("studentForm").classList.remove("hidden");
+  document.getElementById("studentId").value="";
+  document.getElementById("studentForm").reset();
+};
+document.getElementById("cancelStudent").onclick=()=>document.getElementById("studentForm").classList.add("hidden");
+
+document.getElementById("studentForm").onsubmit=e=>{
+  e.preventDefault();
+  const sid=document.getElementById("studentId").value;
+  const obj={id:sid||id(),name:document.getElementById("studentName").value.trim(),number:Number(document.getElementById("studentNumber").value),phone:document.getElementById("parentPhone").value.trim()};
+  if(!obj.name||!obj.number||!obj.phone)return alert("Lengkapi data siswa.");
+  if(sid){const i=state.students.findIndex(s=>s.id===sid);state.students[i]=obj}else state.students.push(obj);
+  state.students.sort((a,b)=>a.number-b.number);save();
+  document.getElementById("studentForm").classList.add("hidden");renderAll();
+};
+
+function renderStudents(){
+  const tb=document.getElementById("studentTable");
+  tb.innerHTML=state.students.length?state.students.map(s=>`<tr><td>${s.number}</td><td>${esc(s.name)}</td><td>${esc(s.phone)}</td><td><button class="secondary" onclick="editStudent('${s.id}')">Edit</button> <button class="danger" onclick="deleteStudent('${s.id}')">Hapus</button></td></tr>`).join(""):`<tr><td colspan="4">Belum ada data siswa.</td></tr>`;
+}
+window.editStudent=sid=>{
+ const s=state.students.find(x=>x.id===sid); if(!s)return;
+ document.getElementById("studentForm").classList.remove("hidden");
+ document.getElementById("studentId").value=s.id;document.getElementById("studentName").value=s.name;document.getElementById("studentNumber").value=s.number;document.getElementById("parentPhone").value=s.phone;
+};
+window.deleteStudent=sid=>{
+ if(confirm("Hapus siswa ini?")){state.students=state.students.filter(s=>s.id!==sid);save();renderAll();}
+};
+
+document.getElementById("attendanceDate").value=today();
+document.getElementById("attendanceDate").onchange=renderAttendance;
+function getDay(d){return state.attendance[d]||(state.attendance[d]={});}
+function renderAttendance(){
+ const d=document.getElementById("attendanceDate").value||today(), day=getDay(d), tb=document.getElementById("attendanceTable");
+ tb.innerHTML=state.students.length?state.students.map(s=>{
+   const a=day[s.id]||{status:"Hadir",note:""};
+   return `<tr><td>${s.number}</td><td>${esc(s.name)}</td><td><select class="status" data-sid="${s.id}"><option ${a.status==="Hadir"?"selected":""}>Hadir</option><option ${a.status==="Izin"?"selected":""}>Izin</option><option ${a.status==="Sakit"?"selected":""}>Sakit</option><option ${a.status==="Alpa"?"selected":""}>Alpa</option></select></td><td><input class="note" data-sid="${s.id}" value="${esc(a.note)}" placeholder="Catatan"></td><td><button class="wa" onclick="sendWA('${s.id}')">WhatsApp</button></td></tr>`
+ }).join(""):`<tr><td colspan="5">Tambahkan siswa terlebih dahulu.</td></tr>`;
+}
+function captureAttendance(){
+ const d=document.getElementById("attendanceDate").value||today(), day=getDay(d);
+ document.querySelectorAll("#attendanceTable select").forEach(el=>{day[el.dataset.sid]=day[el.dataset.sid]||{};day[el.dataset.sid].status=el.value});
+ document.querySelectorAll("#attendanceTable .note").forEach(el=>{day[el.dataset.sid]=day[el.dataset.sid]||{};day[el.dataset.sid].note=el.value});
+ state.attendance[d]=day;save();
+}
+document.getElementById("saveAttendance").onclick=()=>{captureAttendance();alert("Absensi tersimpan.");renderAll()};
+document.getElementById("allPresent").onclick=()=>{document.querySelectorAll("#attendanceTable select").forEach(x=>x.value="Hadir")};
+
+window.sendWA=sid=>{
+ captureAttendance();
+ const d=document.getElementById("attendanceDate").value||today(), a=state.attendance[d]?.[sid]||{status:"Hadir",note:""}, s=state.students.find(x=>x.id===sid);
+ if(!s)return;
+ let msg=`Assalamu'alaikum. Bapak/Ibu Orang Tua/Wali dari ${s.name}, kami menyampaikan informasi kehadiran siswa pada ${fmtDate(d)}. Status kehadiran: ${a.status}.`;
+ if(a.note)msg+=` Catatan: ${a.note}.`;
+ msg+=" Terima kasih.";
+ const phone=s.phone.replace(/\D/g,"");
+ if(!phone)return alert("Nomor WhatsApp belum diisi.");
+ window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`,"_blank");
+};
+
+function renderReports(){
+ const tb=document.getElementById("reportTable"), rows=[];
+ Object.entries(state.attendance).sort().reverse().forEach(([d,day])=>{
+  Object.entries(day).forEach(([sid,a])=>{const s=state.students.find(x=>x.id===sid);if(s)rows.push(`<tr><td>${fmtDate(d)}</td><td>${s.number}</td><td>${esc(s.name)}</td><td>${esc(a.status||"Hadir")}</td><td>${esc(a.note||"")}</td></tr>`)});
+ });
+ tb.innerHTML=rows.length?rows.join(""):`<tr><td colspan="5">Belum ada rekap.</td></tr>`;
+}
+document.getElementById("exportCsv").onclick=()=>{
+ const rows=[["Tanggal","No","Nama","Status","Catatan"]];
+ Object.entries(state.attendance).forEach(([d,day])=>Object.entries(day).forEach(([sid,a])=>{const s=state.students.find(x=>x.id===sid);if(s)rows.push([d,s.number,s.name,a.status||"Hadir",a.note||""])}));
+ const csv=rows.map(r=>r.map(x=>`"${String(x).replaceAll('"','""')}"`).join(",")).join("\n");
+ const blob=new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="rekap-absensi.csv";a.click();URL.revokeObjectURL(url);
+};
+document.getElementById("resetBtn").onclick=()=>{
+ if(confirm("Semua data lokal akan dihapus. Lanjutkan?")){localStorage.removeItem(KEY);location.reload();}
+};
+function renderDashboard(){
+ document.getElementById("countStudents").textContent=state.students.length;
+ const day=state.attendance[today()]||{};
+ let p=0,ab=0;state.students.forEach(s=>{const st=day[s.id]?.status;if(st==="Hadir")p++;if(["Izin","Sakit","Alpa"].includes(st))ab++});
+ document.getElementById("countPresent").textContent=p;document.getElementById("countAbsent").textContent=ab;document.getElementById("todayText").textContent=new Intl.DateTimeFormat("id-ID",{dateStyle:"medium"}).format(new Date());
+}
+function renderAll(){loadSchool();renderStudents();renderAttendance();renderReports();renderDashboard();}
+renderAll();
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Absensi Kelas</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">📚 Absensi Kelas</div>
+      <button class="nav active" data-page="dashboard">🏠 Beranda</button>
+      <button class="nav" data-page="school">🏫 Data Sekolah</button>
+      <button class="nav" data-page="students">👨‍🎓 Data Siswa</button>
+      <button class="nav" data-page="attendance">📝 Input Absensi</button>
+      <button class="nav" data-page="reports">📊 Rekap Absensi</button>
+    </aside>
+
+    <main class="content">
+      <header>
+        <div>
+          <h1 id="pageTitle">Beranda</h1>
+          <p id="schoolHeader">Aplikasi Absensi Kelas</p>
+        </div>
+        <button id="resetBtn" class="danger small">Reset Data</button>
+      </header>
+
+      <section id="dashboard" class="page active">
+        <div class="hero">
+          <h2>Selamat datang 👋</h2>
+          <p>Kelola data sekolah, siswa, absensi, dan pemberitahuan WhatsApp dari satu aplikasi.</p>
+        </div>
+        <div class="cards">
+          <div class="card"><span>👨‍🎓</span><b id="countStudents">0</b><small>Total Siswa</small></div>
+          <div class="card"><span>✅</span><b id="countPresent">0</b><small>Hadir Hari Ini</small></div>
+          <div class="card"><span>⚠️</span><b id="countAbsent">0</b><small>Tidak Hadir Hari Ini</small></div>
+          <div class="card"><span>📅</span><b id="todayText">-</b><small>Tanggal</small></div>
+        </div>
+        <div class="info">
+          <h3>Catatan WhatsApp</h3>
+          <p>Aplikasi ini menggunakan WhatsApp dengan pesan yang sudah disiapkan. Tombol kirim akan membuka WhatsApp/WhatsApp Web agar guru dapat meninjau dan mengirim pesan. Pengiriman otomatis tanpa klik membutuhkan WhatsApp Business Cloud API dan server.</p>
+        </div>
+      </section>
+
+      <section id="school" class="page">
+        <div class="panel">
+          <h2>Data Sekolah</h2>
+          <form id="schoolForm">
+            <label>Nama Sekolah<input id="schoolName" required></label>
+            <label>NPSN<input id="npsn"></label>
+            <label>Alamat<input id="schoolAddress"></label>
+            <label>Nama Kelas<input id="className" placeholder="Contoh: V-B"></label>
+            <label>Nama Wali Kelas<input id="teacherName"></label>
+            <button class="primary">Simpan Data Sekolah</button>
+          </form>
+        </div>
+      </section>
+
+      <section id="students" class="page">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Data Siswa</h2>
+            <button class="primary" id="addStudentBtn">+ Tambah Siswa</button>
+          </div>
+          <form id="studentForm" class="hidden">
+            <input type="hidden" id="studentId">
+            <label>Nama Siswa<input id="studentName" required></label>
+            <label>No. Absen<input id="studentNumber" type="number" min="1" required></label>
+            <label>Nomor WhatsApp Orang Tua<input id="parentPhone" placeholder="628xxxxxxxxxx" required></label>
+            <div class="form-actions">
+              <button type="submit" class="primary">Simpan</button>
+              <button type="button" id="cancelStudent" class="secondary">Batal</button>
+            </div>
+          </form>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>No.</th><th>Nama Siswa</th><th>WhatsApp Orang Tua</th><th>Aksi</th></tr></thead>
+              <tbody id="studentTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="attendance" class="page">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Input Absensi</h2>
+              <p class="muted">Pilih tanggal lalu tentukan status setiap siswa.</p>
+            </div>
+            <input type="date" id="attendanceDate">
+          </div>
+          <div class="attendance-tools">
+            <button class="secondary" id="allPresent">Semua Hadir</button>
+            <button class="secondary" id="saveAttendance">Simpan Absensi</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>No.</th><th>Nama</th><th>Status</th><th>Catatan</th><th>WhatsApp</th></tr></thead>
+              <tbody id="attendanceTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="reports" class="page">
+        <div class="panel">
+          <div class="panel-head">
+            <div><h2>Rekap Absensi</h2><p class="muted">Rekap berdasarkan seluruh data yang tersimpan di perangkat.</p></div>
+            <button class="primary" id="exportCsv">Export CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Tanggal</th><th>No.</th><th>Nama</th><th>Status</th><th>Catatan</th></tr></thead>
+              <tbody id="reportTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
+
+# Aplikasi Absensi Kelas
+
+Aplikasi absensi kelas berbasis HTML/CSS/JavaScript yang dapat dipublikasikan gratis dengan GitHub Pages.
+
+## Fitur
+1. Data sekolah
+2. Data siswa
+3. Input absensi: Hadir, Izin, Sakit, Alpa
+4. Catatan absensi
+5. Tombol WhatsApp untuk menyiapkan pesan kehadiran orang tua
+6. Rekap absensi
+7. Export CSV
+8. Penyimpanan lokal di browser (localStorage)
+9. Responsive untuk HP dan komputer
+
+## Publikasi ke GitHub Pages
+1. Buat repository baru di GitHub, misalnya `absensi-kelas`.
+2. Upload `index.html`, `style.css`, dan `app.js`.
+3. Buka **Settings → Pages**.
+4. Pada **Build and deployment**, pilih **Deploy from a branch**.
+5. Pilih branch `main` dan folder `/ (root)`, lalu **Save**.
+6. Tunggu beberapa saat. GitHub akan memberikan alamat website.
+
+## Catatan WhatsApp
+Versi gratis ini tidak mengirim pesan WhatsApp secara diam-diam/otomatis. Tombol WhatsApp membuka percakapan dengan nomor orang tua dan mengisi pesan secara otomatis; guru tetap menekan tombol kirim.
+
+Untuk pengiriman otomatis/bulk tanpa membuka chat satu per satu diperlukan integrasi WhatsApp Business Platform/Cloud API dan backend/server, serta kredensial resmi.
+
+*{box-sizing:border-box}body{margin:0;font-family:Inter,Arial,sans-serif;background:#f4f7fb;color:#172033}.app{min-height:100vh;display:flex}.sidebar{width:250px;background:#173b7a;color:#fff;padding:24px 16px;position:fixed;left:0;top:0;bottom:0}.brand{font-size:21px;font-weight:800;padding:10px 12px 25px}.nav{display:block;width:100%;border:0;background:transparent;color:#dbe7ff;text-align:left;padding:13px 14px;margin:4px 0;border-radius:10px;cursor:pointer;font-size:15px}.nav:hover,.nav.active{background:#2b5ca9;color:#fff}.content{margin-left:250px;width:calc(100% - 250px);padding:28px;max-width:1400px}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:24px}h1,h2,h3,p{margin-top:0}header h1{margin-bottom:5px}#schoolHeader,.muted{color:#6b7280}.hero{background:#fff;border-radius:18px;padding:30px;box-shadow:0 8px 25px #173b7a12;margin-bottom:20px}.hero h2{font-size:28px}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}.card{background:#fff;border-radius:16px;padding:20px;box-shadow:0 8px 25px #173b7a12}.card span{font-size:26px;display:block;margin-bottom:10px}.card b{display:block;font-size:25px}.card small{color:#6b7280}.info,.panel{background:#fff;border-radius:16px;padding:24px;box-shadow:0 8px 25px #173b7a12;margin-top:20px}.page{display:none}.page.active{display:block}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:15px;margin-bottom:20px}form{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}label{font-weight:700;font-size:14px}input,select,button{font:inherit}input,select{display:block;width:100%;margin-top:7px;padding:11px 12px;border:1px solid #d5dbe6;border-radius:9px;background:#fff}button{border:0;border-radius:9px;padding:10px 14px;cursor:pointer}.primary{background:#2463d4;color:#fff}.secondary{background:#e9eef7;color:#173b7a}.danger{background:#dc3545;color:#fff}.small{padding:8px 11px}.form-actions{grid-column:1/-1;display:flex;gap:10px}.hidden{display:none}.table-wrap{overflow:auto;margin-top:18px}table{width:100%;border-collapse:collapse;min-width:650px}th,td{padding:12px;border-bottom:1px solid #e7ebf2;text-align:left}th{background:#f7f9fc}.status{min-width:130px}.wa{background:#1ca65a;color:white}.attendance-tools{display:flex;gap:10px;flex-wrap:wrap}.status-hadir{font-weight:700}.status-tidak{font-weight:700}@media(max-width:850px){.sidebar{width:210px}.content{margin-left:210px;width:calc(100% - 210px);padding:18px}.cards{grid-template-columns:repeat(2,1fr)}}@media(max-width:600px){.app{display:block}.sidebar{position:static;width:100%;display:flex;overflow:auto;padding:10px}.brand{display:none}.nav{min-width:max-content}.content{margin:0;width:100%;padding:14px}.cards{grid-template-columns:1fr 1fr}form{grid-template-columns:1fr}.panel-head{align-items:flex-start;flex-direction:column}}
